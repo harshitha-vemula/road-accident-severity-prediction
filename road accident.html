@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Accident Severity & Hotspot Predictor</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500&family=IBM+Plex+Sans:wght@300;400&display=swap');
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg:     #0a0a0a;
+    --panel: #111;
+    --line:  #1e1e1e;
+    --muted: #444;
+    --dim:   #777;
+    --text:  #ddd;
+    --hi:    #e74c3c;
+    --warn:  #e67e22;
+    --ok:    #2ecc71;
+    --mono:  'IBM Plex Mono', monospace;
+    --sans:  'IBM Plex Sans', sans-serif;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--sans);
+    font-weight: 300;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 48px 16px 80px;
+  }
+
+  header { width: 100%; max-width: 720px; margin-bottom: 48px; }
+
+  .label-tag {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.2em;
+    color: var(--hi);
+    text-transform: uppercase;
+    margin-bottom: 10px;
+  }
+
+  h1 { font-family: var(--mono); font-size: clamp(20px, 4vw, 28px); font-weight: 400; color: #fff; letter-spacing: -0.02em; line-height: 1.2; }
+  h1 span { color: var(--hi); }
+  .subtitle { margin-top: 8px; font-size: 13px; color: var(--dim); line-height: 1.6; }
+
+  /* ── FORM ───────────────────────────────── */
+  form { width: 100%; max-width: 720px; display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); border: 1px solid var(--line); }
+  .field { background: var(--panel); padding: 18px 20px; display: flex; flex-direction: column; gap: 6px; }
+  .field.full { grid-column: 1 / -1; }
+  label { font-family: var(--mono); font-size: 9px; letter-spacing: 0.18em; color: var(--dim); text-transform: uppercase; }
+
+  select, input {
+    background: transparent; border: none; border-bottom: 1px solid var(--muted);
+    color: var(--text); font-family: var(--mono); font-size: 13px; padding: 6px 0;
+    outline: none; width: 100%; transition: border-color 0.2s;
+  }
+  select:focus, input:focus { border-color: var(--hi); }
+
+  .toggle-row { display: flex; align-items: center; gap: 12px; padding-top: 4px; }
+  .toggle { position: relative; width: 36px; height: 20px; flex-shrink: 0; }
+  .toggle input { opacity: 0; width: 0; height: 0; }
+  .slider { position: absolute; inset: 0; background: var(--muted); border-radius: 20px; cursor: pointer; transition: background 0.2s; }
+  .slider::before { content: ''; position: absolute; width: 14px; height: 14px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: transform 0.2s; }
+  .toggle input:checked + .slider { background: var(--hi); }
+  .toggle input:checked + .slider::before { transform: translateX(16px); }
+  .toggle-label { font-family: var(--mono); font-size: 12px; color: var(--text); user-select: none; }
+
+  button[type="submit"] {
+    grid-column: 1 / -1; background: var(--hi); border: none; color: #fff;
+    font-family: var(--mono); font-size: 11px; letter-spacing: 0.2em;
+    text-transform: uppercase; padding: 18px; cursor: pointer; transition: opacity 0.2s;
+  }
+  button[type="submit"]:hover { opacity: 0.85; }
+
+  /* ── RESULT ─────────────────────────────── */
+  #result { width: 100%; max-width: 720px; margin-top: 1px; background: var(--panel); border: 1px solid var(--line); border-top: none; padding: 28px 24px; display: none; animation: fadeIn 0.3s ease; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  #result.visible { display: block; }
+
+  .result-row { display: flex; justify-content: space-between; align-items: baseline; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .result-key { font-family: var(--mono); font-size: 9px; letter-spacing: 0.18em; color: var(--dim); text-transform: uppercase; }
+  .result-val { font-family: var(--mono); font-size: 14px; font-weight: 500; }
+  .sev-slight  { color: var(--ok); } .sev-serious { color: var(--warn); } .sev-fatal   { color: var(--hi); }
+
+  .prob-bars { width: 100%; padding: 14px 0 4px; }
+  .prob-item { display: grid; grid-template-columns: 64px 1fr 46px; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .prob-bar-bg { height: 3px; background: var(--line); border-radius: 2px; overflow: hidden; }
+  .prob-bar-fill { height: 100%; border-radius: 2px; transition: width 0.6s cubic-bezier(0.4,0,0.2,1); }
+
+  /* ── TREND CHART ────────────────────────── */
+  .trend-chart { display: flex; align-items: flex-end; justify-content: space-between; height: 60px; margin-top: 15px; padding-top: 10px; border-bottom: 1px solid var(--muted); }
+  .trend-bar { width: 12%; background: var(--hi); opacity: 0.6; position: relative; transition: height 1s; }
+  .trend-bar:hover { opacity: 1; }
+  .trend-bar::after { content: attr(data-year); position: absolute; bottom: -18px; left: 50%; transform: translateX(-50%); font-size: 8px; color: var(--dim); font-family: var(--mono); }
+
+  /* ── MAP ───────────────────────────────── */
+  .map-section { width: 100%; max-width: 720px; margin-top: 48px; border-top: 1px solid var(--line); padding-top: 40px; }
+  .map-container { background: var(--panel); border: 1px solid var(--line); padding: 20px; }
+  #map { width: 100%; height: 450px; background: #a5e7f3; border: 1px solid var(--line); }
+  .custom-map-style .leaflet-tile-pane { filter: hue-rotate(155deg) saturate(0.7) brightness(1.1); }
+  .leaflet-marker-pane, .leaflet-tooltip-pane { filter: none !important; }
+
+  footer { margin-top: 60px; font-family: var(--mono); font-size: 9px; color: var(--muted); letter-spacing: 0.15em; text-align: center; }
+  @media (max-width: 480px) { form { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="label-tag">ML · Unified Analysis</div>
+  <h1>Accident Severity<br/><span>& Hotspot Predictor</span></h1>
+  <p class="subtitle">Enter conditions and location to estimate severity and visualize regional risks.</p>
+</header>
+
+<form id="form">
+  <div class="field full">
+    <label>City / State Capital (Analysis Area)</label>
+    <input type="text" id="map-input-form" list="city-list" placeholder="e.g. Delhi, Mumbai, Lucknow, Patna..." required>
+    <datalist id="city-list"></datalist>
+  </div>
+
+  <div class="field"><label>Speed Limit (km/h)</label><input type="number" id="speed_limit" value="60"></div>
+  <div class="field">
+    <label>Road Type</label>
+    <select id="road_type"><option>Highway</option><option selected>Urban</option><option>Rural</option></select>
+  </div>
+  <div class="field">
+    <label>Weather</label>
+    <select id="weather"><option selected>Clear</option><option>Rain</option><option>Fog</option><option>Storm</option></select>
+  </div>
+  <div class="field">
+    <label>Road Surface</label>
+    <select id="surface"><option selected>Dry</option><option>Wet</option><option>Icy</option></select>
+  </div>
+  <div class="field"><label>Vehicles Involved</label><input type="number" id="num_vehicles" value="2"></div>
+  <div class="field"><label>Casualties</label><input type="number" id="num_casualties" value="1"></div>
+  <div class="field full">
+    <label>Alcohol Involved</label>
+    <div class="toggle-row"><label class="toggle"><input type="checkbox" id="alcohol"><span class="slider"></span></label><span class="toggle-label" id="alcohol-lbl">No</span></div>
+  </div>
+  <button type="submit">Run Full Analysis →</button>
+</form>
+
+<div id="result">
+  <div class="result-row"><span class="result-key">Predicted Severity</span><span class="result-val" id="r-severity">—</span></div>
+  <div class="result-row"><span class="result-key">Severity Cause</span><span class="result-val" id="r-vehicle-cause" style="color:var(--hi)">—</span></div>
+  <div class="result-row"><span class="result-key">Confidence</span><span class="result-val" id="r-confidence">—</span></div>
+  
+  <div class="prob-bars">
+    <div class="prob-item"><span class="prob-name" style="font-size:10px; color:var(--dim)">Slight</span><div class="prob-bar-bg"><div class="prob-bar-fill" id="bar-slight" style="background:var(--ok); width:0%"></div></div><span id="pct-slight" style="font-size:10px">0%</span></div>
+    <div class="prob-item"><span class="prob-name" style="font-size:10px; color:var(--dim)">Fatal</span><div class="prob-bar-bg"><div class="prob-bar-fill" id="bar-fatal" style="background:var(--hi); width:0%"></div></div><span id="pct-fatal" style="font-size:10px">0%</span></div>
+  </div>
+
+  <div style="margin-top:20px;">
+    <span class="result-key">Historical Risk Rate (2020-2026)</span>
+    <div class="trend-chart" id="trend-container">
+      </div>
+  </div>
+</div>
+
+<section class="map-section">
+  <div class="label-tag">Geo-Spatial · Result Mapping</div>
+  <div class="map-container">
+    <div id="map" class="custom-map-style"></div>
+    <div style="margin-top: 15px; font-family: var(--mono); font-size: 10px; color: var(--dim); display: flex; gap: 20px;">
+        <span><b style="color:#ff3b3b">●</b> High Risk / Prone</span>
+        <span><b style="color:#ffffff">○</b> City Center Origin</span>
+    </div>
+  </div>
+</section>
+
+<footer>SYNTHETIC DATA · NOT FOR OPERATIONAL USE</footer>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const cityData = {
+  "delhi": { center: [28.6139, 77.2090], zoom: 11 },
+  "mumbai": { center: [19.0760, 72.8777], zoom: 11 },
+  "bangalore": { center: [12.9716, 77.5946], zoom: 11 },
+  "chennai": { center: [13.0827, 80.2707], zoom: 11 },
+  "kolkata": { center: [22.5726, 88.3639], zoom: 11 },
+  "hyderabad": { center: [17.3850, 78.4867], zoom: 11 },
+  "ahmedabad": { center: [23.0225, 72.5714], zoom: 11 },
+  "pune": { center: [18.5204, 73.8567], zoom: 12 },
+  "lucknow": { center: [26.8467, 80.9462], zoom: 12 },
+  "jaipur": { center: [26.9124, 75.7873], zoom: 12 },
+  "patna": { center: [25.5941, 85.1376], zoom: 12 },
+  "guwahati": { center: [26.1445, 91.7362], zoom: 12 },
+  "bhopal": { center: [23.2599, 77.4126], zoom: 12 },
+  "chandigarh": { center: [30.7333, 76.7794], zoom: 13 },
+  "thiruvananthapuram": { center: [8.5241, 76.9366], zoom: 12 },
+  "bhubaneswar": { center: [20.2961, 85.8245], zoom: 12 },
+  "ranchi": { center: [23.3441, 85.3096], zoom: 12 },
+  "raipur": { center: [21.2514, 81.6296], zoom: 12 },
+  "dehradun": { center: [30.3165, 78.0322], zoom: 12 },
+  "shimla": { center: [31.1048, 77.1734], zoom: 13 },
+  "srinagar": { center: [34.0837, 74.7973], zoom: 12 },
+  "amritsar": { center: [31.6340, 74.8723], zoom: 12 },
+  "indore": { center: [22.7196, 75.8577], zoom: 12 },
+  "nagpur": { center: [21.1458, 79.0882], zoom: 12 },
+  "visakhapatnam": { center: [17.6868, 83.2185], zoom: 12 },
+  "surat": { center: [21.1702, 72.8311], zoom: 12 },
+  "kochi": { center: [9.9312, 76.2673], zoom: 12 },
+  "panaji": { center: [15.4909, 73.8278], zoom: 14 }
+};
+
+const areaTypes = [
+  "High-Traffic Intersection", 
+  "Flyover Merge Point", 
+  "Highway Bottleneck", 
+  "Blind Sharp Curve",
+  "Pedestrian Heavy Zone",
+  "Unmarked Speed Breaker",
+  "Poorly Lit Underpass",
+  "Industrial Truck Corridor",
+  "School Zone Crossing",
+  "Black Spot (Historical Data)"
+];
+
+const vehicleTypes = ["Heavy Truck", "Two-Wheeler", "Passenger Car", "Bus", "Auto Rickshaw"];
+
+const dl = document.getElementById('city-list');
+Object.keys(cityData).forEach(city => {
+    let opt = document.createElement('option');
+    opt.value = city.charAt(0).toUpperCase() + city.slice(1);
+    dl.appendChild(opt);
+});
+
+const map = L.map('map', { zoomControl: false }).setView([22.5937, 78.9629], 5);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+let markers = L.layerGroup().addTo(map);
+
+document.getElementById("alcohol").addEventListener("change", e => {
+  document.getElementById("alcohol-lbl").textContent = e.target.checked ? "Yes" : "No";
+});
+
+document.getElementById("form").addEventListener("submit", e => {
+  e.preventDefault();
+  
+  const cityInput = document.getElementById("map-input-form").value.toLowerCase().trim();
+  const city = cityData[cityInput];
+
+  if (city) {
+    markers.clearLayers();
+    map.setView(city.center, city.zoom);
+    
+    L.circleMarker(city.center, { radius: 6, fillColor: "#fff", color: "#e74c3c", weight: 3, fillOpacity: 1 }).addTo(markers).bindTooltip("City Center Origin");
+
+    let nearestDist = Infinity;
+
+    for (let i = 0; i < 15; i++) {
+      const lat = city.center[0] + (Math.random() - 0.5) * 0.08;
+      const lng = city.center[1] + (Math.random() - 0.5) * 0.08;
+      const type = areaTypes[Math.floor(Math.random() * areaTypes.length)];
+      
+      const dLat = (lat - city.center[0]) * 111; 
+      const dLng = (lng - city.center[1]) * 111 * Math.cos(city.center[0] * Math.PI / 180);
+      const dist = Math.sqrt(dLat * dLat + dLng * dLng);
+      if (dist < nearestDist) nearestDist = dist;
+
+      const rand = Math.random();
+      let dotSeverity = rand > 0.7 ? "High" : (rand > 0.3 ? "Medium" : "Low");
+      let isProne = dotSeverity === "High" || dotSeverity === "Medium" ? "YES" : "NO";
+      let dotColor = dotSeverity === "High" ? "#e74c3c" : (dotSeverity === "Medium" ? "#e67e22" : "#2ecc71");
+
+      L.circleMarker([lat, lng], { 
+        radius: 8, 
+        fillColor: dotColor, 
+        color: "#fff", 
+        weight: 2, 
+        fillOpacity: 0.9 
+      }).addTo(markers).bindTooltip(`
+        <div style="font-family: 'IBM Plex Mono'; font-size: 11px;">
+          <b style="color:${dotColor}">${type}</b><br/>
+          SEVERITY: ${dotSeverity}<br/>
+          ACCIDENT PRONE: ${isProne}<br/>
+          DISTANCE: ${dist.toFixed(2)} km
+        </div>
+      `);
+    }
+
+    const resultBox = document.getElementById("result");
+    let proximityRow = document.getElementById("r-proximity-row");
+    if (!proximityRow) {
+      proximityRow = document.createElement("div");
+      proximityRow.id = "r-proximity-row";
+      proximityRow.className = "result-row";
+      resultBox.insertBefore(proximityRow, resultBox.firstChild);
+    }
+    proximityRow.innerHTML = `<span class="result-key">Nearest Hotspot</span><span class="result-val" style="color:var(--warn)">${nearestDist.toFixed(2)} KM</span>`;
+
+    // Generate Trend Chart
+    const trendContainer = document.getElementById("trend-container");
+    trendContainer.innerHTML = '';
+    const startYear = 2020;
+    const currentYear = 2026;
+    for (let yr = startYear; yr <= currentYear; yr++) {
+        const bar = document.createElement('div');
+        bar.className = 'trend-bar';
+        bar.setAttribute('data-year', yr);
+        // Semi-random height based on year trend
+        const height = 20 + (Math.random() * 60) + (yr === 2026 ? 15 : 0);
+        bar.style.height = `${height}%`;
+        trendContainer.appendChild(bar);
+    }
+
+  } else {
+    alert("City not found in database.");
+  }
+
+  // ── 2. Prediction Logic ──
+  const speed = +document.getElementById("speed_limit").value;
+  const alcohol = document.getElementById("alcohol").checked;
+  const score = (speed > 80 ? 2 : 0) + (alcohol ? 2 : 0);
+  
+  let pFat = score >= 4 ? 0.75 : (score >= 2 ? 0.40 : 0.08);
+  let pSligh = 1 - pFat;
+
+  // Determine which vehicle cause severity based on speed/location
+  let primaryVehicle;
+  if (speed > 70) primaryVehicle = "Heavy Truck / Bus";
+  else if (speed < 40) primaryVehicle = "Two-Wheeler";
+  else primaryVehicle = vehicleTypes[Math.floor(Math.random() * vehicleTypes.length)];
+
+  document.getElementById("r-severity").textContent = pFat > 0.5 ? "Fatal" : "Slight";
+  document.getElementById("r-severity").className = "result-val " + (pFat > 0.5 ? "sev-fatal" : "sev-slight");
+  document.getElementById("r-vehicle-cause").textContent = primaryVehicle;
+  document.getElementById("r-confidence").textContent = (Math.max(pFat, pSligh) * 100).toFixed(1) + "%";
+  
+  document.getElementById("bar-slight").style.width = (pSligh * 100) + "%";
+  document.getElementById("bar-fatal").style.width = (pFat * 100) + "%";
+  document.getElementById("pct-slight").textContent = (pSligh * 100).toFixed(1) + "%";
+  document.getElementById("pct-fatal").textContent = (pFat * 100).toFixed(1) + "%";
+  
+  document.getElementById("result").classList.add("visible");
+});
+</script>
+</body>
+</html>
